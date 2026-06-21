@@ -91,6 +91,38 @@ static bool load_hsp_vulnerable(const uint8_t *file_data, size_t file_len)
 }
 
 /*
+ * Fixed version: loop condition changed from `i < filesize` to
+ * `i + 1 < filesize` so that both cmp[i] and cmp[i+1] are always
+ * within bounds.
+ */
+static bool load_hsp_fixed(const uint8_t *file_data, size_t file_len)
+{
+    if (file_len < 2) return false;
+
+    unsigned long orgsize = file_data[0] | (file_data[1] << 8);
+    if (orgsize > 59187) return false;
+
+    unsigned long filesize = file_len - 2;
+    const uint8_t *compressed = file_data + 2;
+
+    unsigned char *cmp = new unsigned char[filesize];
+    memcpy(cmp, compressed, filesize);
+
+    unsigned char *org = new unsigned char[orgsize];
+
+    unsigned long i, j;
+    // FIXED LOOP: i + 1 < filesize ensures cmp[i+1] is always in bounds
+    for (i = 0, j = 0; i + 1 < filesize; j += cmp[i], i += 2) {
+        if (j >= orgsize) break;
+        memset(org + j, cmp[i + 1], j + cmp[i] < orgsize ? cmp[i] : orgsize - j - 1);
+    }
+
+    delete[] cmp;
+    delete[] org;
+    return true;
+}
+
+/*
  * Build a minimal .hsp file with an ODD number of compressed bytes
  * so the RLE loop triggers the off-by-one heap over-read.
  *
@@ -124,11 +156,14 @@ int main()
     printf("File size: %zu bytes\n", sizeof(file_data));
     printf("Compressed data size (filesize): %zu bytes (ODD)\n",
            sizeof(file_data) - 2);
-    printf("Triggering vulnerable RLE decompression loop...\n\n");
-
+    printf("--- Triggering VULNERABLE RLE decompression loop ---\n\n");
     load_hsp_vulnerable(file_data, sizeof(file_data));
 
-    printf("If no ASan error appeared, recompile with:\n");
+    printf("\n--- Triggering FIXED RLE decompression loop ---\n\n");
+    load_hsp_fixed(file_data, sizeof(file_data));
+
+    printf("\nFixed version completed without over-read.\n");
+    printf("If no ASan error appeared for the vulnerable version, recompile with:\n");
     printf("  g++ -fsanitize=address -fno-omit-frame-pointer -g "
            "-o repro_hsp_overread repro_hsp_overread.cpp\n");
 
